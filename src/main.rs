@@ -50,6 +50,10 @@ struct Cli {
     #[arg(long = "env", value_name = "VAR")]
     env_vars: Vec<String>,
 
+    /// Pass all environment variables to the sandbox
+    #[arg(long)]
+    pass_env: bool,
+
     /// Allow unrestricted filesystem access
     #[arg(long)]
     unrestricted_filesystem: bool,
@@ -164,8 +168,13 @@ fn main() -> Result<()> {
         }
     }
 
+    let processed_env_vars = utils::process_environment_vars(&cli.env_vars);
     // Process environment variables
-    let env_vars = utils::process_environment_vars(&cli.env_vars);
+    let env_vars = if cli.pass_env { 
+        None
+    } else {
+        Some(processed_env_vars.as_slice())
+    };
 
     // Apply sandbox configuration
     if let Err(err) = sandbox::apply(&sandbox_config) {
@@ -174,7 +183,7 @@ fn main() -> Result<()> {
     }
 
     // Execute the command (this should replace the current process)
-    if let Err(err) = exec::run(&binary_path_str, &args, &env_vars) {
+    if let Err(err) = exec::run(&binary_path_str, &args, env_vars) {
         error!("Failed to execute command: {}", err);
         process::exit(1);
     }

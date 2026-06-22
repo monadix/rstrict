@@ -1,9 +1,9 @@
 use anyhow::{Context, Result};
 use log::{debug, error, info};
-use nix::unistd::execvpe;
+use nix::unistd::{execvp, execvpe};
 use std::ffi::CString;
 
-pub fn run(command: &str, args: &[String], env_vars: &[String]) -> Result<()> {
+pub fn run(command: &str, args: &[String], env_vars: Option<&[String]>) -> Result<()> {
     info!("Executing: {} with args: {:?}", command, args);
     debug!("Environment variables: {:?}", env_vars);
 
@@ -20,17 +20,23 @@ pub fn run(command: &str, args: &[String], env_vars: &[String]) -> Result<()> {
         all_args.push(arg_cstr);
     }
 
-    // Process environment variables
-    let mut env_cstrings = Vec::new();
-    for env_var in env_vars {
-        let env_cstr = CString::new(env_var.as_str())
-            .context("Failed to convert environment variable to CString")?;
-        env_cstrings.push(env_cstr);
-    }
-
     // Execute the command, replacing the current process
-    // Use execvpe to specify environment variables explicitly
-    match execvpe(&command_cstr, &all_args, &env_cstrings) {
+    // If env is not specified, pass current env
+    let res = if let Some(env_vars) = env_vars {
+        // Process environment variables
+        let mut env_cstrings = Vec::new();
+        for env_var in env_vars {
+            let env_cstr = CString::new(env_var.as_str())
+                .context("Failed to convert environment variable to CString")?;
+            env_cstrings.push(env_cstr);
+        }
+
+        execvpe(&command_cstr, &all_args, &env_cstrings)
+    } else {
+        execvp(&command_cstr, &all_args)
+    };
+
+    match res {
         Ok(_) => unreachable!(), // This will never happen as execvpe replaces the process
         Err(err) => {
             error!("Failed to execute command: {}", err);

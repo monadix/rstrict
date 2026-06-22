@@ -89,122 +89,131 @@ pub fn apply(config: &Config) -> Result<()> {
     // Create a new ruleset
     let mut ruleset = Ruleset::default();
 
-    // Set up filesystem access if not unrestricted
-    if !config.unrestricted_filesystem {
-        ruleset = ruleset.handle_access(AccessFs::from_all(abi))?;
-    } else {
-        info!("Unrestricted filesystem access enabled");
-    }
+    // Set up default filesystem access
+    ruleset = ruleset.handle_access(AccessFs::from_all(abi))?;
 
-    // Set up network access if not unrestricted
-    if !config.unrestricted_network {
-        ruleset = ruleset.handle_access(AccessNet::BindTcp)?;
-        ruleset = ruleset.handle_access(AccessNet::ConnectTcp)?;
-    } else {
+    if config.unrestricted_filesystem {
+        info!("Unrestricted filesystem access enabled");
+    } 
+
+    // Set up default network access
+    ruleset = ruleset.handle_access(AccessNet::BindTcp)?;
+    ruleset = ruleset.handle_access(AccessNet::ConnectTcp)?;
+
+    if config.unrestricted_network {
         info!("Unrestricted network access enabled");
-    }
+    } 
 
     // Create the ruleset
     let mut ruleset = ruleset.create()?;
 
-    // Add filesystem rules if not unrestricted
-    if !config.unrestricted_filesystem {
-        // Process read-only executable paths
-        for path in &config.read_only_executable_paths {
-            if let Ok(path_fd) = PathFd::new(path) {
-                debug!("Adding read-only executable path: {:?}", path);
+    // Add default rule enabling root access for unrestricted filesystem
+    if config.unrestricted_filesystem {
+        let Ok(path_fd) = PathFd::new("/") else {
+            error!("Failed to access root path");
+            return Err(anyhow!("Failed to access root path"));
+        };
 
-                let mut access_fs = BitFlags::empty();
-                access_fs |= AccessFs::ReadFile;
-                access_fs |= AccessFs::Execute;
+        let access_fs = AccessFs::from_all(abi);
 
-                if is_directory(path) {
-                    access_fs |= AccessFs::ReadDir;
-                }
+        ruleset = ruleset.add_rule(PathBeneath::new(path_fd, access_fs))?;
+    }
 
-                ruleset = ruleset.add_rule(PathBeneath::new(path_fd, access_fs))?;
-            } else {
-                error!("Failed to access path: {:?}", path);
-                return Err(anyhow!("Failed to access path: {:?}", path));
+    // Process read-only executable paths
+    for path in &config.read_only_executable_paths {
+        if let Ok(path_fd) = PathFd::new(path) {
+            debug!("Adding read-only executable path: {:?}", path);
+
+            let mut access_fs = BitFlags::empty();
+            access_fs |= AccessFs::ReadFile;
+            access_fs |= AccessFs::Execute;
+
+            if is_directory(path) {
+                access_fs |= AccessFs::ReadDir;
             }
+
+            ruleset = ruleset.add_rule(PathBeneath::new(path_fd, access_fs))?;
+        } else {
+            error!("Failed to access path: {:?}", path);
+            return Err(anyhow!("Failed to access path: {:?}", path));
         }
+    }
 
-        // Process read-write executable paths
-        for path in &config.read_write_executable_paths {
-            if let Ok(path_fd) = PathFd::new(path) {
-                debug!("Adding read-write executable path: {:?}", path);
+    // Process read-write executable paths
+    for path in &config.read_write_executable_paths {
+        if let Ok(path_fd) = PathFd::new(path) {
+            debug!("Adding read-write executable path: {:?}", path);
 
-                let mut access_fs = BitFlags::empty();
-                access_fs |= AccessFs::ReadFile;
-                access_fs |= AccessFs::WriteFile;
-                access_fs |= AccessFs::Execute;
+            let mut access_fs = BitFlags::empty();
+            access_fs |= AccessFs::ReadFile;
+            access_fs |= AccessFs::WriteFile;
+            access_fs |= AccessFs::Execute;
 
-                if is_directory(path) {
-                    access_fs |= AccessFs::ReadDir;
-                    access_fs |= AccessFs::RemoveDir;
-                    access_fs |= AccessFs::RemoveFile;
-                    access_fs |= AccessFs::MakeChar;
-                    access_fs |= AccessFs::MakeDir;
-                    access_fs |= AccessFs::MakeReg;
-                    access_fs |= AccessFs::MakeSock;
-                    access_fs |= AccessFs::MakeFifo;
-                    access_fs |= AccessFs::MakeBlock;
-                    access_fs |= AccessFs::MakeSym;
-                }
-
-                ruleset = ruleset.add_rule(PathBeneath::new(path_fd, access_fs))?;
-            } else {
-                error!("Failed to access path: {:?}", path);
-                return Err(anyhow!("Failed to access path: {:?}", path));
+            if is_directory(path) {
+                access_fs |= AccessFs::ReadDir;
+                access_fs |= AccessFs::RemoveDir;
+                access_fs |= AccessFs::RemoveFile;
+                access_fs |= AccessFs::MakeChar;
+                access_fs |= AccessFs::MakeDir;
+                access_fs |= AccessFs::MakeReg;
+                access_fs |= AccessFs::MakeSock;
+                access_fs |= AccessFs::MakeFifo;
+                access_fs |= AccessFs::MakeBlock;
+                access_fs |= AccessFs::MakeSym;
             }
+
+            ruleset = ruleset.add_rule(PathBeneath::new(path_fd, access_fs))?;
+        } else {
+            error!("Failed to access path: {:?}", path);
+            return Err(anyhow!("Failed to access path: {:?}", path));
         }
+    }
 
-        // Process read-only paths
-        for path in &config.read_only_paths {
-            if let Ok(path_fd) = PathFd::new(path) {
-                debug!("Adding read-only path: {:?}", path);
+    // Process read-only paths
+    for path in &config.read_only_paths {
+        if let Ok(path_fd) = PathFd::new(path) {
+            debug!("Adding read-only path: {:?}", path);
 
-                let mut access_fs = BitFlags::empty();
-                access_fs |= AccessFs::ReadFile;
+            let mut access_fs = BitFlags::empty();
+            access_fs |= AccessFs::ReadFile;
 
-                if is_directory(path) {
-                    access_fs |= AccessFs::ReadDir;
-                }
-
-                ruleset = ruleset.add_rule(PathBeneath::new(path_fd, access_fs))?;
-            } else {
-                error!("Failed to access path: {:?}", path);
-                return Err(anyhow!("Failed to access path: {:?}", path));
+            if is_directory(path) {
+                access_fs |= AccessFs::ReadDir;
             }
+
+            ruleset = ruleset.add_rule(PathBeneath::new(path_fd, access_fs))?;
+        } else {
+            error!("Failed to access path: {:?}", path);
+            return Err(anyhow!("Failed to access path: {:?}", path));
         }
+    }
 
-        // Process read-write paths
-        for path in &config.read_write_paths {
-            if let Ok(path_fd) = PathFd::new(path) {
-                debug!("Adding read-write path: {:?}", path);
+    // Process read-write paths
+    for path in &config.read_write_paths {
+        if let Ok(path_fd) = PathFd::new(path) {
+            debug!("Adding read-write path: {:?}", path);
 
-                let mut access_fs = BitFlags::empty();
-                access_fs |= AccessFs::ReadFile;
-                access_fs |= AccessFs::WriteFile;
+            let mut access_fs = BitFlags::empty();
+            access_fs |= AccessFs::ReadFile;
+            access_fs |= AccessFs::WriteFile;
 
-                if is_directory(path) {
-                    access_fs |= AccessFs::ReadDir;
-                    access_fs |= AccessFs::RemoveDir;
-                    access_fs |= AccessFs::RemoveFile;
-                    access_fs |= AccessFs::MakeChar;
-                    access_fs |= AccessFs::MakeDir;
-                    access_fs |= AccessFs::MakeReg;
-                    access_fs |= AccessFs::MakeSock;
-                    access_fs |= AccessFs::MakeFifo;
-                    access_fs |= AccessFs::MakeBlock;
-                    access_fs |= AccessFs::MakeSym;
-                }
-
-                ruleset = ruleset.add_rule(PathBeneath::new(path_fd, access_fs))?;
-            } else {
-                error!("Failed to access path: {:?}", path);
-                return Err(anyhow!("Failed to access path: {:?}", path));
+            if is_directory(path) {
+                access_fs |= AccessFs::ReadDir;
+                access_fs |= AccessFs::RemoveDir;
+                access_fs |= AccessFs::RemoveFile;
+                access_fs |= AccessFs::MakeChar;
+                access_fs |= AccessFs::MakeDir;
+                access_fs |= AccessFs::MakeReg;
+                access_fs |= AccessFs::MakeSock;
+                access_fs |= AccessFs::MakeFifo;
+                access_fs |= AccessFs::MakeBlock;
+                access_fs |= AccessFs::MakeSym;
             }
+
+            ruleset = ruleset.add_rule(PathBeneath::new(path_fd, access_fs))?;
+        } else {
+            error!("Failed to access path: {:?}", path);
+            return Err(anyhow!("Failed to access path: {:?}", path));
         }
     }
 
